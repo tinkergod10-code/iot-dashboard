@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arduino IoT Dashboard</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --ok:#22c55e; --bad:#ef4444; --warn:#f59e0b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:16px 24px; border-bottom:1px solid #334155; flex-wrap:wrap; gap:8px; }
+  h1 { font-size:20px; margin:0; }
+  .status { display:flex; align-items:center; gap:8px; font-size:14px; }
+  .dot { width:12px; height:12px; border-radius:50%; background:var(--bad); }
+  .dot.ok { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  main { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:16px; padding:24px; }
+  .card { background:var(--card); border-radius:12px; padding:16px; min-height:150px; }
+  .card h2 { font-size:15px; margin:0 0 4px; }
+  .topic { font-size:12px; color:var(--muted); font-family:monospace; }
+  .values { margin-top:12px; }
+  .row { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid #334155; }
+  .row .v { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .meta { margin-top:8px; font-size:12px; color:var(--muted); }
+  .stale { color:var(--warn); }
+  .empty { color:var(--muted); font-style:italic; margin-top:16px; }
+  footer { padding:0 24px 24px; font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Arduino UNO R4 WiFi — Real-Time Monitor</h1>
+  <div class="status"><span id="dot" class="dot"></span><span id="mqtt-state">connecting…</span></div>
+</header>
+
+<main id="cards">
+  {% for t in topics %}
+  <section class="card" data-topic="{{ t }}">
+    <h2>{{ topic_info[t].title }}</h2>
+    <div class="topic">{{ t }}</div>
+    <div class="values"><div class="empty">No data yet</div></div>
+    <div class="meta"></div>
+  </section>
+  {% endfor %}
+</main>
+<footer id="footer">Messages: 0 · Errors: 0</footer>
+
+<script>
+const UNITS = {{ topic_info | tojson }};
+
+function fmt(v) {
+  if (typeof v === "boolean") return v ? "YES" : "NO";
+  if (typeof v === "number") return Number.isInteger(v) ? v : v.toFixed(2);
+  return String(v);
+}
+
+function render(data) {
+  // MQTT connection status
+  const m = data.mqtt || {};
+  document.getElementById("dot").className = "dot" + (m.connected ? " ok" : "");
+  document.getElementById("mqtt-state").textContent =
+    (m.connected ? "MQTT connected" : "MQTT " + (m.state || "offline")) + " · " + (m.broker || "");
+
+  // Sensor cards
+  for (const card of document.querySelectorAll(".card")) {
+    const topic = card.dataset.topic;
+    const reading = data.sensors[topic];
+    const box = card.querySelector(".values");
+    const meta = card.querySelector(".meta");
+    if (!reading) { box.innerHTML = '<div class="empty">No data yet</div>'; meta.textContent = ""; continue; }
+    const units = (UNITS[topic] || {}).units || {};
+    box.replaceChildren(...Object.entries(reading.values).map(([k, v]) => {
+      const row = document.createElement("div");
+      row.className = "row";
+      const name = document.createElement("span"); name.textContent = k;
+      const val = document.createElement("span"); val.className = "v";
+      val.textContent = fmt(v) + (units[k] ? " " + units[k] : "");
+      row.append(name, val);
+      return row;
+    }));
+    meta.textContent = `updated ${reading.age_seconds}s ago · ${reading.count} msgs` + (reading.stale ? " · STALE" : "");
+    meta.className = "meta" + (reading.stale ? " stale" : "");
+  }
+  let foot = `Messages: ${data.message_count} · Errors (malformed/unsupported): ${data.error_count}`;
+  if (data.last_error) foot += ` · last error: ${data.last_error.topic} — ${data.last_error.reason}`;
+  document.getElementById("footer").textContent = foot;
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/sensors", {cache: "no-store"});
+    render(await r.json());
+  } catch (e) {
+    document.getElementById("dot").className = "dot";
+    document.getElementById("mqtt-state").textContent = "dashboard server unreachable";
+  } finally {
+    setTimeout(poll, 1000);   // AJAX polling every second: no page refresh needed
+  }
+}
+poll();
+</script>
+</body>
+</html>
