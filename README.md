@@ -57,3 +57,8 @@ docker run -d -p 5000:5000 -e MQTT_HOST=192.168.232.253 iot-dashboard
 | `GET /api/status` | MQTT connection status |
 | `GET /api/sensors` | all readings + status + error counters |
 | `GET /api/sensors/arduino/thermo` | one topic |
+
+## Jenkins (CI/CD)
+- `Jenkinsfile` – pipeline: Checkout → Syntax check → Unit tests → Build Docker image → Deploy → Verify; polls GitHub every 2 minutes.
+- `SETUP_JENKINS.bat` / `setup_jenkins.ps1` – one-click local setup on Windows: starts Docker Desktop, runs `jenkins/jenkins:lts` with access to Docker, installs docker CLI + Python inside it, saves the initial admin password to `jenkins_password.txt` (git-ignored).
+- In Jenkins: New Item → Pipeline → *Pipeline script from SCM* → Git → this repository, branch `*/main`, script path `Jenkinsfile`.

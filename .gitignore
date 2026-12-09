@@ -5,3 +5,6 @@ venv/
 .pytest_cache/
 agent/rag_index.pkl
 .env
+
+jenkins_password.txt
+setup_log.txt
