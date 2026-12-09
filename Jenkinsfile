@@ -1,11 +1,15 @@
 pipeline {
     agent any
 
-    // Detect new commits on GitHub:
-    //  - githubPush(): instant, if a GitHub webhook points to http://<jenkins>/github-webhook/
-    //  - pollSCM: fallback every 2 minutes (works even when Jenkins is not reachable from the internet)
+    // MQTT broker can be changed in "Build with Parameters"
+    // (e.g. test.mosquitto.org at home, 192.168.232.253 in the lab).
+    parameters {
+        string(name: 'MQTT_HOST', defaultValue: '192.168.232.253', description: 'MQTT broker address')
+    }
+
+    // Automatically detect new commits on GitHub: check the repository every 2 minutes.
+    // (If Jenkins is reachable from the internet, a GitHub webhook can be added as well.)
     triggers {
-        githubPush()
         pollSCM('H/2 * * * *')
     }
 
@@ -13,8 +17,6 @@ pipeline {
         IMAGE     = 'iot-dashboard'
         CONTAINER = 'iot-dashboard'
         APP_PORT  = '5000'
-        MQTT_HOST = '192.168.232.253'
-        PY_IMAGE  = 'python:3.12-slim'
     }
 
     options {
@@ -33,19 +35,19 @@ pipeline {
         stage('2. Syntax check') {
             steps {
                 sh '''
-                  docker run --rm -v "$WORKSPACE":/src -w /src $PY_IMAGE \
-                    python -m compileall -q app tests tools run.py
+                  python3 -m venv .venv
+                  . .venv/bin/activate
+                  pip install -q -r requirements-dev.txt
+                  python -m compileall -q app tests tools run.py
+                  echo "Syntax OK"
                 '''
             }
         }
 
         stage('3. Unit tests') {
             steps {
-                // Tests run in a throwaway container: no Arduino, no broker needed.
-                sh '''
-                  docker run --rm -v "$WORKSPACE":/src -w /src $PY_IMAGE sh -c \
-                    "pip install -q -r requirements-dev.txt && python -m pytest -v --junitxml=test-results.xml"
-                '''
+                // No Arduino and no broker needed: tests use fake MQTT client.
+                sh '. .venv/bin/activate && python -m pytest -v --junitxml=test-results.xml'
             }
             post {
                 always { junit allowEmptyResults: true, testResults: 'test-results.xml' }
@@ -73,7 +75,7 @@ pipeline {
             steps {
                 sh '''
                   for i in $(seq 1 20); do
-                    if docker exec $CONTAINER python -c "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:5000/health',timeout=2); sys.exit(0 if r.status==200 else 1)"; then
+                    if docker exec $CONTAINER python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"; then
                       echo "Application is UP"
                       docker exec $CONTAINER python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:5000/api/status').read().decode())"
                       exit 0
@@ -88,8 +90,7 @@ pipeline {
     }
 
     post {
-        success { echo "Deployed build #${BUILD_NUMBER}: http://<jenkins-host>:${APP_PORT}" }
-        failure { echo 'Pipeline failed - previous container (if any) was replaced; check logs above.' }
-        always  { sh 'docker image prune -f || true' }
+        success { echo "Deployed build #${BUILD_NUMBER} -> http://localhost:${APP_PORT}" }
+        failure { echo 'Pipeline failed - see the log of the red stage.' }
     }
 }
